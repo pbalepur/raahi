@@ -284,9 +284,7 @@ async function generateDaySummary(dayIdx) {
   if (!place) return;
 
   const schedule = getSchedule(dayIdx);
-  const travelEntry = !day.travel ? getTravelBookingForDate(day.date) : null;
-  const travelShape = travelEntry ? bookingToTravelShape(travelEntry) : null;
-  const effectiveTravel = day.travel || travelShape;
+  const travel = travelForDay(day);
   const stayBooking = getStayBookingForDate(day.date);
   const hotel = day.stay?.hotel || stayBooking?.title || '';
 
@@ -301,7 +299,7 @@ async function generateDaySummary(dayIdx) {
         weekday,
         place:         place.name,
         hotel:         hotel || '',
-        travel:        effectiveTravel ? `${ITEM_TYPES[effectiveTravel.mode]?.label || ''} — ${effectiveTravel.summary}` : '',
+        travel:        travel.map(t => `${ITEM_TYPES[t.mode]?.label || ''} — ${t.summary}`).join('; '),
         scheduleItems: schedule.map(i => ({ title: i.title, time: i.time, ampm: i.ampm })),
       }),
       signal: AbortSignal.timeout(10000),
@@ -1428,15 +1426,10 @@ function renderDayList(filter = 'all') {
     const stayBooking = getStayBookingForDate(day.date);  // always look up
     const hotelName = day.stay?.hotel || stayBooking?.title || 'In transit';
 
-    // Travel: explicit day data takes priority, fall back to booking lookup
-    const travelEntry   = !day.travel ? getTravelBookingForDate(day.date) : null;
-    const travelShape   = travelEntry ? bookingToTravelShape(travelEntry) : null;
-    const effectiveTravel = day.travel || travelShape;
-
     const hotelTag = (hotelName && hotelName !== 'In transit')
       ? `<span class="day-hotel-tag">🏨 ${hotelName}</span>` : '';
-    const travelTag = effectiveTravel
-      ? `<span class="day-travel-badge">${ITEM_TYPES[effectiveTravel.mode]?.icon || '🚀'} ${effectiveTravel.summary}</span>` : '';
+    const travelTag = travelForDay(day).map(t =>
+      `<span class="day-travel-badge">${ITEM_TYPES[t.mode]?.icon || '🚀'} ${t.summary}</span>`).join('');
 
     return `
       <article class="day-card" data-idx="${idx}" data-place="${day.placeKey}" style="--city-color:${place.color}; --city-bg:${place.bg}">
@@ -1489,34 +1482,36 @@ function getStayBookingForDate(dateStr) {
   }) || null;
 }
 
-// Returns the first matching flight/rail event for a given date.
-// Returns { booking, leg, event } where:
+// Every flight/rail event on a given date, in departure order (connections give
+// several). Each is { booking, leg, event } where:
 //   leg:   'outbound' | 'inbound' | 'transit'
 //   event: 'depart' | 'arrive'
-function getTravelBookingForDate(dateStr) {
-  if (!trip.bookings) return null;
-  for (const b of trip.bookings) {
+function getTravelBookingsForDate(dateStr) {
+  const found = [];
+  const add = (booking, leg, event, time) => found.push({ booking, leg, event, time: time || '' });
+  for (const b of trip.bookings || []) {
     if (b.category === 'flight') {
-      const ob = b.outbound || {};
-      const ib = b.inbound  || {};
-      // Outbound departure
-      if (ob.departDate === dateStr)
-        return { booking: b, leg: 'outbound', event: 'depart' };
-      // Outbound arrival (only if it lands on a different day)
-      if (ob.arriveDate && ob.arriveDate !== ob.departDate && ob.arriveDate === dateStr)
-        return { booking: b, leg: 'outbound', event: 'arrive' };
-      // Inbound departure
-      if (ib.departDate && ib.departDate === dateStr)
-        return { booking: b, leg: 'inbound', event: 'depart' };
-      // Inbound arrival (cross-date, rare but possible)
-      if (ib.arriveDate && ib.arriveDate !== ib.departDate && ib.arriveDate === dateStr)
-        return { booking: b, leg: 'inbound', event: 'arrive' };
+      for (const leg of ['outbound', 'inbound']) {
+        const l = b[leg] || {};
+        if (l.departDate === dateStr) add(b, leg, 'depart', l.departTime);
+        // Arrival is listed only if it lands on a different day
+        else if (l.arriveDate === dateStr) add(b, leg, 'arrive', l.arriveTime);
+      }
     }
-    if (b.category === 'rail' && b.transitDate === dateStr) {
-      return { booking: b, leg: 'transit', event: 'depart' };
-    }
+    if (b.category === 'rail' && b.transitDate === dateStr) add(b, 'transit', 'depart', b.transitTime);
   }
-  return null;
+  // Hide the new-trip form's placeholder flight once a real one is on that day
+  const isStub = ({ booking: b, leg, time }) =>
+    b.category === 'flight' && !time && !b.confirmation && !b[leg]?.flight;
+  const real = found.some(e => e.booking.category === 'flight' && !isStub(e));
+  return found.filter(e => !(real && isStub(e))).sort((x, y) => x.time.localeCompare(y.time));
+}
+
+// The day's travel: explicit day.travel takes priority, else the bookings
+function travelForDay(day) {
+  if (day.travel) return [{ ...day.travel, fromBooking: false }];
+  return getTravelBookingsForDate(day.date)
+    .map(e => ({ ...bookingToTravelShape(e), fromBooking: true }));
 }
 
 // Convert a travel entry { booking, leg, event } into the shape the panel expects
@@ -1662,32 +1657,21 @@ function openDayPanel(dayIdx) {
     stayEl.style.display = 'none';
   }
 
-  // Travel section — explicit day.travel takes priority, fall back to booking lookup
-  const travelEl    = panel.querySelector('.panel-travel');
-  const travelEntry = !day.travel ? getTravelBookingForDate(day.date) : null;
-  const travelShape = travelEntry ? bookingToTravelShape(travelEntry) : null;
-  const travelData  = day.travel
-    ? { ...day.travel, fromBooking: false }
-    : travelShape
-      ? { ...travelShape, fromBooking: true }
-      : null;
+  // Travel section
+  const travelEl = panel.querySelector('.panel-travel');
+  const travel   = travelForDay(day);
 
-  if (travelData) {
-    const modeIcon = ITEM_TYPES[travelData.mode]?.icon || '🚀';
-    const travelUrl = travelData.url
-      ? `<a href="${escHtml(travelData.url)}" target="_blank" rel="noreferrer" class="travel-link">${ICONS.arrow}</a>`
-      : '';
-    travelEl.innerHTML = `
-      <h4 class="panel-label">Travel</h4>
-      <div class="travel-card${travelData.fromBooking ? ' travel-card-linked' : ''}">
-        <span class="travel-icon">${modeIcon}</span>
+  if (travel.length) {
+    travelEl.innerHTML = `<h4 class="panel-label">Travel</h4>` + travel.map(t => `
+      <div class="travel-card${t.fromBooking ? ' travel-card-linked' : ''}">
+        <span class="travel-icon">${ITEM_TYPES[t.mode]?.icon || '🚀'}</span>
         <div class="travel-info">
-          <strong>${escHtml(travelData.summary)}</strong>
-          <span>${escHtml(travelData.details)}</span>
-          ${travelData.confirmation ? `<span class="travel-conf">Conf: ${escHtml(travelData.confirmation)}</span>` : ''}
+          <strong>${escHtml(t.summary)}</strong>
+          <span>${escHtml(t.details)}</span>
+          ${t.confirmation ? `<span class="travel-conf">Conf: ${escHtml(t.confirmation)}</span>` : ''}
         </div>
-        ${travelUrl}
-      </div>`;
+        ${t.url ? `<a href="${escHtml(t.url)}" target="_blank" rel="noreferrer" class="travel-link">${ICONS.arrow}</a>` : ''}
+      </div>`).join('');
     travelEl.style.display = '';
   } else {
     travelEl.style.display = 'none';
@@ -2707,7 +2691,7 @@ function renderBookingBody(b) {
     };
     return `
       <div class="booking-flights">
-        ${renderLeg(b.outbound, 'Outbound')}
+        ${renderLeg(b.outbound, b.inbound?.departAirport ? 'Outbound' : 'Flight')}
         ${renderLeg(b.inbound, 'Return')}
       </div>
       <dl class="booking-dl">

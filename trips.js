@@ -181,7 +181,7 @@ async function readPasted() {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error);
-    status.textContent = `Found: ${data.name}. Review it on your trip, or paste another.`;
+    status.textContent = `Found: ${data.name}${data.count > 1 ? ` (${data.count} flights)` : ''}. Review it on your trip, or paste another.`;
     $('#paste-text').value = '';
   } catch (e) {
     status.textContent = e.message || 'Could not read that. Try again.';

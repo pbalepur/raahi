@@ -96,34 +96,37 @@ export default {
       if (!trips.some(t => t.id === booking.tripId)) booking.tripId = null;
 
       // Store as pending (with _debug info so we can diagnose without live logs)
-      const id = crypto.randomUUID();
-      await env.RAAHI_KV.put(
-        `pending:${id}`,
-        JSON.stringify({
-          id,
-          ...booking,
-          receivedAt: new Date().toISOString(),
-          fromEmail:  message.from,
-          subject,
-          _debug: {
-            mimeText:    rawText.length,
-            mimeHtml:    htmlBody.length,
-            attachments: attSummary,
-            bodyUsed:    bodySource,
-            bodyLen:     emailText.length,
-            bodyPreview: emailText.slice(0, 600),
-          },
-        }),
-        { expirationTtl: 60 * 60 * 24 * 30 } // auto-expire after 30 days
-      );
+      const parts = splitLegs(booking);
+      for (const part of parts) {
+        const id = crypto.randomUUID();
+        await env.RAAHI_KV.put(
+          `pending:${id}`,
+          JSON.stringify({
+            id,
+            ...part,
+            receivedAt: new Date().toISOString(),
+            fromEmail:  message.from,
+            subject,
+            _debug: {
+              mimeText:    rawText.length,
+              mimeHtml:    htmlBody.length,
+              attachments: attSummary,
+              bodyUsed:    bodySource,
+              bodyLen:     emailText.length,
+              bodyPreview: emailText.slice(0, 600),
+            },
+          }),
+          { expirationTtl: 60 * 60 * 24 * 30 } // auto-expire after 30 days
+        );
+      }
 
-      console.log(`Stored pending booking [${id}]: ${booking.type} — ${booking.name}`);
+      console.log(`Stored ${parts.length} pending booking(s): ${booking.type} — ${booking.name}`);
       // Send Web Push notification to subscribed devices
       ctx.waitUntil(sendPushNotifications(env));
 
       // Send confirmation reply to sender
       try {
-        await sendReply(message, booking, env);
+        await sendReply(message, parts, env);
         console.log('Reply sent to:', message.from);
       } catch(e) {
         console.error('Reply failed:', e.message, e.stack);
@@ -218,11 +221,15 @@ export default {
         const trips   = await getTrips(env);
         const booking = await parseWithClaude(text.slice(0, 20000), '(pasted)', trips, env);
         if (!booking) return json({ error: 'No booking found in that text' }, 422, cors);
-        const id = crypto.randomUUID();
-        const item = { id, ...booking, tripId: trips.some(t => t.id === tripId) ? tripId : null,
-          receivedAt: new Date().toISOString() };
-        await env.RAAHI_KV.put(`pending:${id}`, JSON.stringify(item), { expirationTtl: 60 * 60 * 24 * 30 });
-        return json(item, 200, cors);
+        const items = splitLegs(booking).map(part => ({
+          id: crypto.randomUUID(), ...part,
+          tripId: trips.some(t => t.id === tripId) ? tripId : null,
+          receivedAt: new Date().toISOString(),
+        }));
+        for (const item of items) {
+          await env.RAAHI_KV.put(`pending:${item.id}`, JSON.stringify(item), { expirationTtl: 60 * 60 * 24 * 30 });
+        }
+        return json({ ...items[0], count: items.length }, 200, cors);
       }
 
       // POST /api/push/subscribe  (register a push subscription)
@@ -323,30 +330,23 @@ FOR HOTELS:
   "confidence": "high|medium|low"
 }
 
-FOR FLIGHTS (round-trip or one-way):
+FOR FLIGHTS:
 {
   "type": "flight",
   "name": "airline name (e.g. United Airlines)",
   "confirmationNumber": "ref or null",
   "tripId": "matching trip id or null",
-  "outbound": {
-    "flight": "flight number (e.g. UA837)",
-    "departAirport": "IATA code (e.g. SFO)",
-    "arriveAirport": "IATA code (e.g. NRT)",
-    "departDate": "YYYY-MM-DD",
-    "departTime": "HH:MM (24h) or empty string",
-    "arriveDate": "YYYY-MM-DD",
-    "arriveTime": "HH:MM (24h) or empty string"
-  },
-  "inbound": {
-    "flight": "flight number or empty string if one-way",
-    "departAirport": "IATA code",
-    "arriveAirport": "IATA code",
-    "departDate": "YYYY-MM-DD or empty string if one-way",
-    "departTime": "HH:MM (24h) or empty string",
-    "arriveDate": "YYYY-MM-DD or empty string",
-    "arriveTime": "HH:MM (24h) or empty string"
-  },
+  "legs": [
+    {
+      "flight": "flight number (e.g. UA837)",
+      "departAirport": "IATA code (e.g. SFO)",
+      "arriveAirport": "IATA code (e.g. NRT)",
+      "departDate": "YYYY-MM-DD",
+      "departTime": "HH:MM (24h) or empty string",
+      "arriveDate": "YYYY-MM-DD",
+      "arriveTime": "HH:MM (24h) or empty string"
+    }
+  ],
   "cost": numeric or null,
   "currency": "USD/JPY/etc or null",
   "notes": "seat numbers, class, baggage allowance, etc or null",
@@ -354,8 +354,7 @@ FOR FLIGHTS (round-trip or one-way):
 }
 
 IMPORTANT for flights:
-- outbound = the FIRST leg (departing FROM home toward the destination)
-- inbound = the RETURN leg (coming back home). If one-way, set all inbound fields to empty strings.
+- legs = EVERY flight segment in the email, in the order flown. A connection is two legs (SFO to ORD, then ORD to BCN). Never merge or skip segments.
 - departAirport and arriveAirport must NEVER be swapped — departAirport is where the plane LEAVES FROM
 - Use IATA airport codes (3 letters). If unknown, use the city name.
 
@@ -402,7 +401,7 @@ EXTRACTION TIPS:
 Subject: ${subject}
 
 Email body:
-${emailText.slice(0, 8000)}`;
+${emailText.slice(0, 20000)}`;
 
   const resp = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
@@ -413,7 +412,7 @@ ${emailText.slice(0, 8000)}`;
     },
     body: JSON.stringify({
       model:      'claude-haiku-4-5',
-      max_tokens: 1200,
+      max_tokens: 2500,
       messages:   [{ role: 'user', content: prompt }],
     }),
   });
@@ -438,6 +437,21 @@ ${emailText.slice(0, 8000)}`;
     console.error('Failed to parse Claude JSON:', text);
     return null;
   }
+}
+
+// One booking per flight segment, so each shows on its own day. Cost and notes
+// cover the whole ticket, so they stay on the first one.
+function splitLegs(booking) {
+  if (booking.type !== 'flight') return [booking];
+  const { legs, outbound, inbound, ...rest } = booking;
+  const all = (Array.isArray(legs) ? legs : [outbound, inbound])
+    .filter(l => l?.departAirport || l?.departDate);
+  if (!all.length) return [booking];
+  return all.map((leg, i) => ({
+    ...rest, outbound: leg, inbound: {},
+    cost:  i ? null : rest.cost,
+    notes: i ? null : rest.notes,
+  }));
 }
 
 // ─── Day summary generation ───────────────────────────────────────────────────
@@ -484,7 +498,8 @@ Write exactly ONE sentence (max 30 words) describing what happens this day based
 
 // ─── Reply email ─────────────────────────────────────────────────────────────
 
-async function sendReply(inbound, booking, env) {
+async function sendReply(inbound, parts, env) {
+  const booking = parts[0];
   const typeLabel = {
     hotel: 'Hotel', flight: 'Flight', train: 'Train / Rail',
     restaurant: 'Restaurant', activity: 'Activity', other: 'Booking',
@@ -493,21 +508,12 @@ async function sendReply(inbound, booking, env) {
   // Build date/route lines per type
   const lines = [];
   if (booking.type === 'flight') {
-    const ob = booking.outbound || {};
-    const ib = booking.inbound  || {};
-    const hasReturn = !!(ib.departDate);
-    if (ob.departDate) {
-      const t = ob.departTime ? ` at ${ob.departTime}` : '';
-      const a = ob.arriveTime ? `, arrives ${ob.arriveTime}` : '';
-      lines.push(`Outbound:  ${ob.departAirport || '?'} -> ${ob.arriveAirport || '?'}   ${ob.departDate}${t}${a}`);
-      if (ob.flight) lines.push(`           Flight ${ob.flight}`);
-    }
-    if (hasReturn && ib.departDate) {
-      const t = ib.departTime ? ` at ${ib.departTime}` : '';
-      const a = ib.arriveTime ? `, arrives ${ib.arriveTime}` : '';
-      lines.push(`Return:    ${ib.departAirport || '?'} -> ${ib.arriveAirport || '?'}   ${ib.departDate}${t}${a}`);
-      if (ib.flight) lines.push(`           Flight ${ib.flight}`);
-    }
+    parts.forEach(({ outbound: leg = {} }, i) => {
+      const t = leg.departTime ? ` at ${leg.departTime}` : '';
+      const a = leg.arriveTime ? `, arrives ${leg.arriveTime}` : '';
+      lines.push(`Flight ${i + 1}:  ${leg.departAirport || '?'} -> ${leg.arriveAirport || '?'}   ${leg.departDate || ''}${t}${a}`);
+      if (leg.flight) lines.push(`           ${leg.flight}`);
+    });
   } else if (booking.type === 'train') {
     if (booking.transitDate) {
       const t = booking.transitTime ? ` at ${booking.transitTime}` : '';
