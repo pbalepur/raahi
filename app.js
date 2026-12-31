@@ -3,7 +3,7 @@
    Data-driven · Leaflet map · Slide-in panel · Export/Import
    ============================================================ */
 
-const APP_VERSION = 'v79';
+const APP_VERSION = 'v80';
 
 // ── Activity type config (UI only — not trip data) ──
 const ITEM_TYPES = {
@@ -188,6 +188,10 @@ function getWriteToken() {
   return localStorage.getItem(WRITE_TOKEN_KEY) || '';
 }
 
+function authHeaders(extra = {}) {
+  return { ...extra, 'Authorization': `Bearer ${getWriteToken()}` };
+}
+
 function isEditMode() {
   return !!getWriteToken();
 }
@@ -195,15 +199,6 @@ function isEditMode() {
 function applyEditModeClass() {
   document.body.classList.toggle('is-edit',     isEditMode());
   document.body.classList.toggle('is-readonly', !isEditMode());
-}
-
-function enterEditMode(token) {
-  localStorage.setItem(WRITE_TOKEN_KEY, token);
-  applyEditModeClass();
-  renderEditModeBtn();
-  showToast('Edit mode on');
-  // Re-render inbox so any "🔒 edit mode required" prompts disappear
-  renderInbox(pendingBookings);
 }
 
 function exitEditMode() {
@@ -272,7 +267,7 @@ async function generateDaySummary(dayIdx) {
   try {
     const res = await fetch(`${WORKER_URL}/api/trip/${TRIP_ID}/summarize-day`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         date:          day.date,
         weekday,
@@ -308,6 +303,7 @@ function backfillDaySummaries() {
 async function fetchRemoteTrip() {
   try {
     const res = await fetch(`${WORKER_URL}/api/trip/${TRIP_ID}/data`, {
+      headers: authHeaders(),
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;
@@ -3155,7 +3151,7 @@ async function sendSubscriptionToWorker(sub) {
   try {
     await fetch(`${WORKER_URL}/api/push/subscribe`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(sub.toJSON ? sub.toJSON() : sub),
     });
   } catch {}
@@ -3163,7 +3159,7 @@ async function sendSubscriptionToWorker(sub) {
 
 async function fetchPending() {
   try {
-    const res = await fetch(`${WORKER_URL}/api/pending`);
+    const res = await fetch(`${WORKER_URL}/api/pending`, { headers: authHeaders() });
     if (!res.ok) return [];
     return await res.json();
   } catch { return []; }
@@ -3171,14 +3167,14 @@ async function fetchPending() {
 
 async function acceptPending(id) {
   try {
-    const res = await fetch(`${WORKER_URL}/api/pending/${id}/accept`, { method: 'POST' });
+    const res = await fetch(`${WORKER_URL}/api/pending/${id}/accept`, { method: 'POST', headers: authHeaders() });
     return res.ok;
   } catch { return false; }
 }
 
 async function rejectPending(id) {
   try {
-    const res = await fetch(`${WORKER_URL}/api/pending/${id}`, { method: 'DELETE' });
+    const res = await fetch(`${WORKER_URL}/api/pending/${id}`, { method: 'DELETE', headers: authHeaders() });
     return res.ok;
   } catch { return false; }
 }
@@ -4594,18 +4590,36 @@ function initEditMode() {
   const input   = modal?.querySelector('.epm-input');
   const cancelBtn = modal?.querySelector('.epm-cancel');
 
-  form?.addEventListener('submit', e => {
+  form?.addEventListener('submit', async e => {
     e.preventDefault();
     const val = input?.value.trim();
     if (!val) return;
     closeEditPinModal();
-    enterEditMode(val);
-    // Immediately validate by pushing — if wrong, worker returns 401 and exitEditMode fires
-    pushTripToWorker();
+    await unlockWithToken(val);
   });
 
   cancelBtn?.addEventListener('click', closeEditPinModal);
   modal?.addEventListener('click', e => { if (e.target === modal) closeEditPinModal(); });
+}
+
+// Check the token by reading. On success, replace the local copy with the server's.
+async function unlockWithToken(token) {
+  try {
+    const res = await fetch(`${WORKER_URL}/api/trip/${TRIP_ID}/data`, {
+      headers: { 'Authorization': `Bearer ${token}` },
+    });
+    if (res.status === 401) return showToast('Wrong password');
+    if (!res.ok) return showToast('Could not load the trip from the server');
+    const data = await res.json();
+    const edits = data._userEdits || {};
+    delete data._userEdits;
+    localStorage.setItem(STORE_KEY, JSON.stringify(data));
+    localStorage.setItem(EDITS_KEY, JSON.stringify(edits));
+    localStorage.setItem(WRITE_TOKEN_KEY, token);
+    location.reload();
+  } catch {
+    showToast('Could not reach the server');
+  }
 }
 
 // ===================================================================

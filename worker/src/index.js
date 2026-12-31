@@ -117,9 +117,6 @@ export default {
       );
 
       console.log(`Stored pending booking [${id}]: ${booking.type} — ${booking.name}`);
-      // Remember owner email for digest notifications
-      if (message.from) await env.RAAHI_KV.put('owner_email', message.from);
-
       // Send Web Push notification to subscribed devices
       ctx.waitUntil(sendPushNotifications(env));
 
@@ -162,6 +159,12 @@ export default {
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: cors });
+    }
+
+    // Every API route needs the token. With no token configured, refuse everything.
+    const auth = request.headers.get('Authorization') || '';
+    if (!env.WRITE_TOKEN || auth !== `Bearer ${env.WRITE_TOKEN}`) {
+      return json({ error: 'Unauthorized' }, 401, cors);
     }
 
     try {
@@ -250,18 +253,22 @@ export default {
         return json(data, 200, cors);
       }
 
-      // PUT /api/trip/:id/data  (save full trip data — requires write token if set)
+      // PUT /api/trip/:id/data  (save full trip data)
       if (/^\/api\/trip\/[\w-]+\/data$/.test(path) && request.method === 'PUT') {
-        if (env.WRITE_TOKEN) {
-          const auth = request.headers.get('Authorization') || '';
-          if (auth !== `Bearer ${env.WRITE_TOKEN}`) {
-            return json({ error: 'Unauthorized' }, 401, cors);
-          }
-        }
         const tripId = path.split('/')[3];
         const body = await request.json();
         await env.RAAHI_KV.put(`tripdata:${tripId}`, JSON.stringify(body));
         return json({ ok: true }, 200, cors);
+      }
+
+      // POST /api/trip/:id/summarize-day
+      // Body: { date, weekday, place, hotel, travel, scheduleItems }
+      // Returns: { summary: "..." }
+      if (/^\/api\/trip\/[\w-]+\/summarize-day$/.test(path) && request.method === 'POST') {
+        const body = await request.json();
+        const summary = await summarizeDay(body, env);
+        if (!summary) return json({ error: 'Could not generate summary' }, 500, cors);
+        return json({ summary }, 200, cors);
       }
 
       return json({ error: 'Not found' }, 404, cors);
@@ -422,6 +429,48 @@ ${emailText.slice(0, 8000)}`;
     console.error('Failed to parse Claude JSON:', text);
     return null;
   }
+}
+
+// ─── Day summary generation ───────────────────────────────────────────────────
+
+async function summarizeDay({ date, weekday, place, hotel, travel, scheduleItems }, env) {
+  const itemLines = (scheduleItems || [])
+    .map(i => `- ${i.time || i.ampm || ''}${i.time || i.ampm ? '  ' : ''}${i.title}`)
+    .join('\n') || '(no scheduled activities)';
+
+  const travelLine = travel ? `Travel: ${travel}` : '';
+  const hotelLine  = hotel  ? `Overnight: ${hotel}` : '';
+
+  const prompt = `You are writing a one-sentence preview for a day in a travel itinerary card.
+
+STRICT RULE: Use ONLY the information listed below. Do NOT add any descriptive details about hotels, landmarks, scenery, or locations from your own knowledge. If something isn't in the schedule, don't mention it.
+
+Day: ${weekday}, ${date}
+Destination: ${place}
+${travelLine}
+${hotelLine}
+Schedule:
+${itemLines}
+
+Write exactly ONE sentence (max 30 words) describing what happens this day based strictly on the schedule above. Lead with the most interesting activity. Skip bare check-in/check-out entries unless nothing else is scheduled. No invented details — just what's listed.`;
+
+  const resp = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type':      'application/json',
+      'x-api-key':         env.CLAUDE_API_KEY,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model:      'claude-haiku-4-5',
+      max_tokens: 80,
+      messages:   [{ role: 'user', content: prompt }],
+    }),
+  });
+
+  if (!resp.ok) return null;
+  const result = await resp.json();
+  return (result.content?.[0]?.text || '').trim().replace(/^["']|["']$/g, '');
 }
 
 // ─── Reply email ─────────────────────────────────────────────────────────────
@@ -717,7 +766,7 @@ async function sendTodoDigest(env) {
   await sendPushNotifications(env, pushTitle, pushBody);
 
   // Send email digest to owner
-  const ownerEmail = await env.RAAHI_KV.get('owner_email') || 'pbalepur@yahoo.com';
+  const ownerEmail = env.OWNER_EMAIL || 'pbalepur@yahoo.com';
   try {
     const msg = new EmailMessage('bookings@heyraahi.com', ownerEmail, subject);
     msg.setContent('text/plain', body);

@@ -184,7 +184,7 @@
       "placeKey": "tokyo",
       "stay": {
         "hotel": "Aloft by Marriott Tokyo Ginza",
-        "confirmation": "73477725",
+        "confirmation": "",
         "checkin": "3:00 PM",
         "checkout": "12:00 PM",
         "room": "Guest Room, 1 King",
@@ -228,7 +228,7 @@
       "placeKey": "tokyo",
       "stay": {
         "hotel": "Aloft by Marriott Tokyo Ginza",
-        "confirmation": "73477725",
+        "confirmation": "",
         "room": "Guest Room, 1 King"
       },
       "travel": null,
@@ -304,7 +304,7 @@
       "placeKey": "tokyo",
       "stay": {
         "hotel": "Hotel Toranomon Hills",
-        "confirmation": "9092720951162",
+        "confirmation": "",
         "checkin": "3:00 PM",
         "checkout": "12:00 PM",
         "room": "Tower View, Shower, 1 King Bed",
@@ -355,7 +355,7 @@
       "placeKey": "tokyo",
       "stay": {
         "hotel": "Hotel Toranomon Hills",
-        "confirmation": "9092720951162",
+        "confirmation": "",
         "room": "Tower View, 1 King"
       },
       "travel": null,
@@ -401,7 +401,7 @@
       "placeKey": "fuji",
       "stay": {
         "hotel": "UBUYA",
-        "confirmation": "T790A13DD9795",
+        "confirmation": "",
         "checkin": "3:00 PM",
         "checkout": "11:00 AM",
         "room": "Deluxe Room with Open-Air Bath, 90sqm, Mt. Fuji View",
@@ -450,7 +450,7 @@
       "placeKey": "kyoto",
       "stay": {
         "hotel": "Ace Hotel Kyoto",
-        "confirmation": "9146SG486666",
+        "confirmation": "",
         "checkin": "3:00 PM",
         "checkout": "12:00 PM",
         "room": "Standard King",
@@ -505,7 +505,7 @@
       "placeKey": "kyoto",
       "stay": {
         "hotel": "Ace Hotel Kyoto",
-        "confirmation": "9146SG486666",
+        "confirmation": "",
         "room": "Standard King"
       },
       "travel": null,
@@ -557,7 +557,7 @@
       "placeKey": "kobe",
       "stay": {
         "hotel": "ANA Crowne Plaza Kobe",
-        "confirmation": "2462970815",
+        "confirmation": "",
         "checkin": "3:00 PM",
         "checkout": "11:00 AM",
         "room": "Premium Room, 1 King Bed, City View",
@@ -606,7 +606,7 @@
       "placeKey": "kobe",
       "stay": {
         "hotel": "ANA Crowne Plaza Kobe",
-        "confirmation": "2462970815",
+        "confirmation": "",
         "room": "Premium Room, 1 King, City View"
       },
       "travel": null,
@@ -646,7 +646,7 @@
       "placeKey": "hiroshima",
       "stay": {
         "hotel": "Hilton Hiroshima",
-        "confirmation": "3465440877",
+        "confirmation": "",
         "checkin": "3:00 PM",
         "checkout": "12:00 PM",
         "room": "King Premium Room",
@@ -690,7 +690,7 @@
       "placeKey": "hiroshima",
       "stay": {
         "hotel": "Hilton Hiroshima",
-        "confirmation": "3465440877",
+        "confirmation": "",
         "room": "King Premium Room"
       },
       "travel": null,
@@ -730,7 +730,7 @@
       "placeKey": "hiroshima",
       "stay": {
         "hotel": "Hilton Hiroshima",
-        "confirmation": "3465440877",
+        "confirmation": "",
         "room": "King Premium Room"
       },
       "travel": null,
@@ -827,7 +827,7 @@
       "icon": "plane",
       "title": "United SFO ↔ NRT",
       "colorKey": "transit",
-      "confirmation": "HC68FX",
+      "confirmation": "",
       "cost": "805,400 miles + $101.06",
       "outbound": {
         "flight": "UA 837",
@@ -855,7 +855,7 @@
       "icon": "hotel",
       "title": "Aloft by Marriott Tokyo Ginza",
       "colorKey": "tokyo",
-      "confirmation": "73477725",
+      "confirmation": "",
       "checkIn": "2026-06-10",
       "checkOut": "2026-06-12",
       "cost": "113,000 Marriott points",
@@ -867,7 +867,7 @@
       "icon": "hotel",
       "title": "Hotel Toranomon Hills",
       "colorKey": "tokyo",
-      "confirmation": "9092720951162",
+      "confirmation": "",
       "checkIn": "2026-06-12",
       "checkOut": "2026-06-14",
       "cost": "$862.20",
@@ -879,7 +879,7 @@
       "icon": "hotel",
       "title": "UBUYA",
       "colorKey": "fuji",
-      "confirmation": "T790A13DD9795",
+      "confirmation": "",
       "checkIn": "2026-06-14",
       "checkOut": "2026-06-15",
       "cost": "$750.59 (non-refundable)",
@@ -891,7 +891,7 @@
       "icon": "hotel",
       "title": "Ace Hotel Kyoto",
       "colorKey": "kyoto",
-      "confirmation": "9146SG486666",
+      "confirmation": "",
       "checkIn": "2026-06-15",
       "checkOut": "2026-06-17",
       "cost": "$660.61",
@@ -903,7 +903,7 @@
       "icon": "hotel",
       "title": "ANA Crowne Plaza Kobe",
       "colorKey": "kobe",
-      "confirmation": "2462970815",
+      "confirmation": "",
       "checkIn": "2026-06-17",
       "checkOut": "2026-06-19",
       "cost": "$246.40",
@@ -915,7 +915,7 @@
       "icon": "hotel",
       "title": "Hilton Hiroshima",
       "colorKey": "hiroshima",
-      "confirmation": "3465440877",
+      "confirmation": "",
       "checkIn": "2026-06-19",
       "checkOut": "2026-06-22",
       "cost": "177,000 Hilton points",
