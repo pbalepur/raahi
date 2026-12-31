@@ -5497,3 +5497,12 @@ body.is-readonly .booking-panel-body { pointer-events: none; }
   .sync-label { display: none; }
   .sync-status { max-width: unset; }
 }
+
+/* New-trip form */
+.new-trip-form label { display: block; margin-bottom: 10px; font-size: .85rem; color: var(--ink-muted); }
+.new-trip-form textarea,
+.new-trip-form input { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: .5rem .7rem;
+  border: 1.5px solid var(--border); border-radius: var(--radius); background: var(--bg-section); color: var(--ink); font-size: 1rem; }
+#new-trip-modal .bulk-content { max-height: 90vh; overflow-y: auto; }
+#new-trip-error { color: #c53d2d; font-size: .85rem; }
+button.trip-tile-placeholder { font: inherit; width: 100%; cursor: pointer; }

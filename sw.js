@@ -3,7 +3,7 @@
  * Handles Web Push notifications for new inbox bookings.
  */
 
-const APP_URL    = 'https://heyraahi.com/japan.html#bookings';
+const APP_URL    = new URL('index.html', self.location).href;
 
 // ─── Push event ───────────────────────────────────────────────────────────────
 
@@ -36,7 +36,7 @@ self.addEventListener('notificationclick', event => {
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
       // Focus existing tab if one is open
       for (const client of list) {
-        if (client.url.includes('japan.html')) return client.focus();
+        if (client.url.includes('trip.html')) return client.focus();
       }
       return clients.openWindow(url);
     })

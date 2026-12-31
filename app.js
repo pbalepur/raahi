@@ -3,7 +3,7 @@
    Data-driven · Leaflet map · Slide-in panel · Export/Import
    ============================================================ */
 
-const APP_VERSION = 'v80';
+const APP_VERSION = 'v81';
 
 // ── Activity type config (UI only — not trip data) ──
 const ITEM_TYPES = {
@@ -57,15 +57,38 @@ const fmtWkday = new Intl.DateTimeFormat('en-US', { weekday: 'short' });
 
 function parseDate(str) { return new Date(str + 'T12:00:00'); }
 
-// Returns today's date as YYYY-MM-DD in JST (UTC+9).
-// The trip is in Japan — this ensures the "current day" marker and urgency
-// calculations are correct regardless of where the viewer's device is located.
-function todayJST() {
-  return new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+// "Today" and "now" in the trip's time zone, so the current-day marker is right
+// wherever the viewer is. Falls back to the device's zone.
+function tripTimeZone() {
+  return trip?.meta?.timeZone || (TRIP_ID === 'japan-2026' ? 'Asia/Tokyo' : undefined);
 }
 
-function mapsUrl(query) {
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query + ', Japan')}`;
+function todayInTrip() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: tripTimeZone(), year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+}
+
+function nowMinutesInTrip() {
+  const [h, m] = new Intl.DateTimeFormat('en-GB', {
+    timeZone: tripTimeZone(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(new Date()).split(':').map(Number);
+  return h * 60 + m;
+}
+
+// Country to add to map searches: the place's own, else the trip's.
+function regionFor(placeKey) {
+  return trip?.places?.[placeKey]?.country || trip?.meta?.region
+    || (TRIP_ID === 'japan-2026' ? 'Japan' : '');
+}
+
+function withRegion(query, placeKey) {
+  const region = regionFor(placeKey);
+  return region ? `${query}, ${region}` : query;
+}
+
+function mapsUrl(query, placeKey) {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(withRegion(query, placeKey))}`;
 }
 
 function generateId() {
@@ -143,9 +166,14 @@ function getRouteSegmentDays(routeIdx) {
 //  DATA LAYER
 // ===================================================================
 
-const STORE_KEY      = 'raahi_v4_trip';
-const EDITS_KEY      = 'raahi_v4_edits';
-const TRIP_ID        = 'japan-2026';
+const TRIP_ID = (() => {
+  const id = new URLSearchParams(location.search).get('trip') || '';
+  return /^[a-z0-9-]{1,60}$/.test(id) ? id : 'japan-2026';
+})();
+// Japan keeps its original storage keys so nothing saved on a device is lost.
+const KEY_SUFFIX     = TRIP_ID === 'japan-2026' ? '' : `:${TRIP_ID}`;
+const STORE_KEY      = 'raahi_v4_trip' + KEY_SUFFIX;
+const EDITS_KEY      = 'raahi_v4_edits' + KEY_SUFFIX;
 const WRITE_TOKEN_KEY = 'raahi_write_token';
 
 let trip = null;       // The full trip data
@@ -557,6 +585,10 @@ function importTrip(file) {
         showToast('Invalid trip file — missing required fields');
         return;
       }
+      if ((data.meta.id || 'japan-2026') !== TRIP_ID) {
+        showToast('That file belongs to a different trip');
+        return;
+      }
       // Confirm before overwriting
       const dayCount = data.days?.length || 0;
       const tripName = data.meta?.name || 'Unknown';
@@ -630,10 +662,9 @@ function renderRouteMap() {
   if (routeMap) routeMap.remove();
   routeMap = L.map(container, { scrollWheelZoom: false, zoomControl: true });
 
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     maxZoom: 19,
-    subdomains: 'abcd',
   }).addTo(routeMap);
 
   const fitOpts = { padding: [30, 30] };
@@ -752,7 +783,7 @@ function renderPlacesNormal(cityNav) {
             <span class="city-meta">${stop.nights}n · ${dayCount} day${dayCount > 1 ? 's' : ''}</span>
             ${hotelLine ? `<span class="city-hotel">${escHtml(hotelLine)}</span>` : ''}
           </div>
-          <a class="city-map-link" href="${mapsUrl(stop.city)}" target="_blank" rel="noreferrer" title="Open in Google Maps" onclick="event.stopPropagation()">
+          <a class="city-map-link" href="${mapsUrl(stop.city, stop.key)}" target="_blank" rel="noreferrer" title="Open in Google Maps" onclick="event.stopPropagation()">
             ${ICONS.mapPin}
           </a>
         </div>
@@ -1609,7 +1640,7 @@ function openDayPanel(dayIdx) {
     // Always include hotel name so Google Maps finds the business, not just a street
     const mapQuery = stayData.address
       ? `${stayData.hotel}, ${stayData.address}`
-      : `${stayData.hotel} Japan`;
+      : withRegion(stayData.hotel, trip.days[dayIdx]?.placeKey);
     const mapLink = `<a href="https://www.google.com/maps/search/${encodeURIComponent(mapQuery)}" target="_blank" rel="noreferrer" class="stay-map-link" title="Open in Google Maps">${ICONS.mapPin}</a>`;
     // Only show the booking-site link when the URL is clearly for this hotel
     // (don't show stale links that might have been carried over from another property)
@@ -1672,7 +1703,7 @@ function openDayPanel(dayIdx) {
         ${dayTodos.map(b => {
           const idx = trip.bookings.indexOf(b);
           const icon = TODO_TYPE_ICONS[b.bookingType] || '📋';
-          const today2 = todayJST();
+          const today2 = todayInTrip();
           const overdue = b.bookByDate && b.bookByDate < today2;
           return `
             <div class="logistics-chip${overdue ? ' logistics-overdue' : ''}">
@@ -1754,7 +1785,7 @@ function renderPanelItem(item, dayIdx, isSchedule) {
       : '';
 
   const mapBtn = !['flight', 'buffer', 'hotel'].includes(item.type)
-    ? `<a href="${mapsUrl(item.title)}" target="_blank" rel="noreferrer" class="pi-map" title="Open in Maps" onclick="event.stopPropagation()">${ICONS.mapPin}</a>`
+    ? `<a href="${mapsUrl(item.title, trip.days[dayIdx]?.placeKey)}" target="_blank" rel="noreferrer" class="pi-map" title="Open in Maps" onclick="event.stopPropagation()">${ICONS.mapPin}</a>`
     : '';
 
   const urlLink = item.url
@@ -2312,6 +2343,7 @@ function parseNominatimResult(r) {
     lat,
     lng,
     emoji: placeTypeEmoji(p.osm_value, p.osm_key),
+    country: p.country || '',
   };
 }
 
@@ -2475,6 +2507,7 @@ function _apmConfirm() {
     existingPlace.lat   = p.lat;
     existingPlace.lng   = p.lng;
     existingPlace.emoji = _apmEmoji;
+    if (p.country) existingPlace.country = p.country;
     if (_apmImgUrl) existingPlace.img = _apmImgUrl;
     closeAddPlaceModal();
     if (iepAddingPlace) {
@@ -2504,6 +2537,7 @@ function _apmConfirm() {
     bg:    '#f5f0e8',
     emoji: _apmEmoji,
     img:   _apmImgUrl || '',
+    country: p.country || '',
     lat:   p.lat,
     lng:   p.lng,
   };
@@ -2628,7 +2662,7 @@ function renderBookingBody(b) {
     const firstNoteLine = (b.notes || '').split('\n')[0];
     const mapQuery = b.address
       ? `${b.title}, ${b.address}`
-      : `${b.title} Japan`;
+      : withRegion(b.title, b.colorKey);
     const mapLink = `<a href="https://www.google.com/maps/search/${encodeURIComponent(mapQuery)}" target="_blank" rel="noreferrer" class="booking-map-link">📍 Map</a>`;
     return `
       <dl class="booking-dl">
@@ -2645,7 +2679,7 @@ function renderBookingBody(b) {
     const time = b.activityTime ? ` · ${fmtTime12(b.activityTime)}` : '';
     const mapQuery = b.address
       ? `${b.title}, ${b.address}`
-      : `${b.title} Japan`;
+      : withRegion(b.title, b.colorKey);
     const mapLink = `<a href="https://www.google.com/maps/search/${encodeURIComponent(mapQuery)}" target="_blank" rel="noreferrer" class="booking-map-link">📍 Map</a>`;
     return `
       <dl class="booking-dl">
@@ -2664,7 +2698,11 @@ function renderBookingBody(b) {
         <div class="booking-flight-leg">
           <span class="booking-flight-label">${label}</span>
           <span class="booking-flight-route">${leg.departAirport} → ${leg.arriveAirport}</span>
-          <span class="booking-flight-detail">${leg.flight} · ${fmtBookingDate(leg.departDate)} · ${fmtTime12(leg.departTime)} – ${fmtTime12(leg.arriveTime)}${leg.arriveDate !== leg.departDate ? ' (+1)' : ''}</span>
+          <span class="booking-flight-detail">${[
+            leg.flight,
+            fmtBookingDate(leg.departDate),
+            [fmtTime12(leg.departTime), fmtTime12(leg.arriveTime)].filter(Boolean).join(' – '),
+          ].filter(Boolean).join(' · ')}${leg.arriveDate && leg.arriveDate !== leg.departDate ? ' (+1)' : ''}</span>
         </div>`;
     };
     return `
@@ -2716,7 +2754,11 @@ function bookingMetaLine(b) {
     if (!ob?.departAirport) return '';
     const date = ob.departDate ? new Date(ob.departDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
     const time = ob.departTime ? ` · ${fmtTime12(ob.departTime)}` : '';
-    return `${ob.departAirport} → ${ob.arriveAirport}${date ? ' · ' + date : ''}${time}${conf}`;
+    const ib = b.inbound;
+    const back = ib?.departAirport && ib.departDate
+      ? ` · Return ${ib.departAirport} → ${ib.arriveAirport} · ${new Date(ib.departDate + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
+      : '';
+    return `${ob.departAirport} → ${ob.arriveAirport}${date ? ' · ' + date : ''}${time}${back}${conf}`;
   }
   if (b.category === 'rail') {
     const from = b.transitFrom || '';
@@ -2884,7 +2926,7 @@ function renderBookings() {
     const icon = ICONS[b.icon] || ICONS.hotel;
     const catLabel = { flight:'Flight', rail:'Rail', hotel:'Hotel', activity:'Activity' }[b.category] || 'Booking';
     const meta = bookingMetaLine(b);
-    const mapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(b.title + ' Japan')}`;
+    const mapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(withRegion(b.title, b.colorKey))}`;
     const vendorLabel = bookingVendorLabel(b);
 
     return `
@@ -2926,7 +2968,7 @@ function renderTodos() {
   const container = $('#todo-section');
   if (!container) return;
 
-  const today = todayJST();
+  const today = todayInTrip();
   const day2  = new Date(Date.now() + (9 + 2*24) * 3600000).toISOString().slice(0, 10);
   const day14 = new Date(Date.now() + (9 + 14*24) * 3600000).toISOString().slice(0, 10);
   const allTodos = trip.bookings.filter(b => b.category === 'todo');
@@ -2946,7 +2988,7 @@ function renderTodos() {
     const idx = trip.bookings.indexOf(b);
     const icon = TODO_TYPE_ICONS[b.bookingType] || '📋';
     const place = trip.places[b.colorKey];
-    const today0  = todayJST();
+    const today0  = todayInTrip();
     const overdue = b.bookByDate && b.bookByDate < today0;
     const actDate = b.activityDate
       ? ` <span class="todo-act-date">· on ${fmtBookingDate(b.activityDate)}</span>`
@@ -3063,7 +3105,7 @@ function scrollToTodo(idx) {
 }
 
 function buildTodoFields(b) {
-  const today = todayJST();
+  const today = todayInTrip();
   const typeOpt = (val, label) =>
     `<option value="${val}"${(b.bookingType || 'transport') === val ? ' selected' : ''}>${label}</option>`;
   return `
@@ -3161,7 +3203,8 @@ async function fetchPending() {
   try {
     const res = await fetch(`${WORKER_URL}/api/pending`, { headers: authHeaders() });
     if (!res.ok) return [];
-    return await res.json();
+    // Show this trip's bookings, plus any not matched to a trip
+    return (await res.json()).filter(b => !b.tripId || b.tripId === TRIP_ID);
   } catch { return []; }
 }
 
@@ -4153,12 +4196,12 @@ function escHtml(str) {
 // ===================================================================
 
 function getTripStatus() {
-  const today = todayJST(); // current date in Japan, e.g. '2026-06-10'
+  const today = todayInTrip(); // current date where the trip is
 
   if (today < trip.meta.startDate) {
-    // Days until trip — compute against JST midnight of start date
-    const startMs = new Date(trip.meta.startDate + 'T00:00:00+09:00').getTime();
-    return { phase: 'before', daysUntil: Math.ceil((startMs - Date.now()) / 86400000) };
+    // Days until trip — counted in calendar days
+    const days = Math.round((parseDate(trip.meta.startDate) - parseDate(today)) / 86400000);
+    return { phase: 'before', daysUntil: days };
   }
   if (today > trip.meta.endDate) {
     return { phase: 'after' };
@@ -4191,8 +4234,7 @@ function renderCountdown() {
     const day = trip.days[todayIdx];
     const place = trip.places[day.placeKey];
     const schedule = getSchedule(todayIdx);
-    const jstNow = new Date(Date.now() + 9 * 3600000);
-    const nowMinutes = jstNow.getUTCHours() * 60 + jstNow.getUTCMinutes();
+    const nowMinutes = nowMinutesInTrip();
     let nextItem = null;
     for (const item of schedule) {
       if (item.time) {
@@ -4446,8 +4488,8 @@ function answerQuestion(raw) {
 
   if (q.includes('cost') || q.includes('budget') || q.includes('price')) {
     return trip.bookings
-      .filter(b => b.details.some(([k]) => k === 'Cost'))
-      .map(b => `${b.title}: ${b.details.find(([k]) => k === 'Cost')[1]}`)
+      .filter(b => b.cost)
+      .map(b => `${b.title}: ${b.cost}`)
       .join(' | ') || 'No cost info found.';
   }
 
@@ -4700,6 +4742,30 @@ function showActionToast(msg, actionLabel, actionFn) {
 }
 
 // ===================================================================
+//  HERO
+// ===================================================================
+
+function renderHero() {
+  const m = trip.meta || {};
+  const cities = [...new Set((trip.route || []).map(r => r.city))];
+  const fmt = d => parseDate(d).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+  const set = (sel, text) => { const el = $(sel); if (el && text) el.textContent = text; };
+  document.title = `${m.name} ${String(m.startDate).slice(0, 4)} — Raahi`;
+  set('.hero-eyebrow', m.season);
+  set('.hero-title', m.name);
+  set('.hero-route', cities.join(' · '));
+  set('.hero-dates', `${fmt(m.startDate)} – ${fmt(m.endDate)} · ${trip.days.length} days · ${m.travelers || 1} traveler${(m.travelers || 1) > 1 ? 's' : ''}`);
+  set('.site-footer > span', `Raahi · ${m.name} ${String(m.startDate).slice(0, 4)}`);
+  set('.ask-panel-hint', `Try: "How many days in ${cities[0] || 'town'}?", "What hotel?", "Day 5", or "costs"`);
+  const bg = $('.trip-hero-bg');
+  if (bg && TRIP_ID !== 'japan-2026') {
+    const img = Object.values(trip.places).find(p => p.img)?.img;
+    bg.style.backgroundImage = img ? `url("${img.replace(/"/g, '%22')}")` : 'linear-gradient(135deg, #1a1a2e, #44406b)';
+    bg.setAttribute('aria-label', m.name);
+  }
+}
+
+// ===================================================================
 //  INIT
 // ===================================================================
 
@@ -4724,6 +4790,9 @@ async function init() {
     if (remote) {
       trip      = remote.trip;
       userEdits = remote.userEdits || {};
+    } else if (TRIP_ID !== 'japan-2026') {
+      document.body.innerHTML = '<div style="padding:40px;text-align:center"><h2>Trip not available</h2><p>Unlock your trips on the <a href="index.html">home page</a>, then open this one again.</p></div>';
+      return;
     } else {
       try {
         const res = await fetch('./trip.json');
@@ -4800,7 +4869,7 @@ async function init() {
   userEdits = loadEdits();
 
   // Migrate from v3 edits if present
-  const v3Edits = localStorage.getItem('raahi_v3_items');
+  const v3Edits = TRIP_ID === 'japan-2026' && localStorage.getItem('raahi_v3_items');
   if (v3Edits && !localStorage.getItem('raahi_v4_migrated')) {
     try {
       const old = JSON.parse(v3Edits);
@@ -4949,6 +5018,7 @@ async function init() {
   applyEditModeClass();
 
   // Render everything
+  renderHero();
   renderPlaces();
   renderRouteMap();
   renderFilterBar();
@@ -5152,25 +5222,19 @@ async function syncNow() {
   setSyncStatus('ok', trip?.meta?.savedAt);
 }
 
-// Japan rough bounding box — anything outside this is clearly wrong
-const JAPAN_BOUNDS = { minLat: 24, maxLat: 46, minLng: 122, maxLng: 146 };
-
 function coordsLookValid(lat, lng) {
-  if (!lat || !lng) return false;
-  return lat  >= JAPAN_BOUNDS.minLat && lat  <= JAPAN_BOUNDS.maxLat
-      && lng >= JAPAN_BOUNDS.minLng && lng <= JAPAN_BOUNDS.maxLng;
+  return Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
 }
 
 async function backfillPlaceCoords() {
-  // Geocode places that are missing coords OR have coords outside Japan
-  // (can happen when old Nominatim CORS failures stored 0/garbage values)
+  // Geocode places that are missing coords
   const toFix = Object.entries(trip.places).filter(
-    ([, p]) => p.name && !coordsLookValid(p.lat, p.lng)
+    ([k, p]) => k !== 'transit' && k !== 'home' && p.name && !coordsLookValid(p.lat, p.lng)
   );
   if (!toFix.length) return;
   let changed = false;
   for (const [key, place] of toFix) {
-    const parsed = await geocodeBestResult(place.name);
+    const parsed = await geocodeBestResult(place.name, regionFor(key));
     if (parsed && coordsLookValid(parsed.lat, parsed.lng)) {
       place.lat = parsed.lat;
       place.lng = parsed.lng;
@@ -5187,8 +5251,8 @@ async function backfillPlaceCoords() {
 // Geocode a place name, preferring island/natural/peak results over
 // administrative ones. For islands, the first Photon result is often
 // the mainland admin district — we want the actual geographic feature.
-async function geocodeBestResult(name) {
-  const results = await searchNominatim(name + ' Japan');
+async function geocodeBestResult(name, region) {
+  const results = await searchNominatim(region ? `${name} ${region}` : name);
   if (!results.length) return null;
 
   // Prefer: island > peak/mountain > locality/city > anything else

@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=15">
+  <link rel="stylesheet" href="styles.css?v=38">
 </head>
 <body class="is-landing">
 
@@ -34,37 +34,10 @@
 
   <main class="landing-main">
     <div class="container">
-      <div class="trips-grid">
-
-        <a href="japan.html" class="trip-tile">
-          <div class="trip-tile-img">
-            <img src="hero.jpg" alt="Mount Fuji at golden hour">
-          </div>
-          <div class="trip-tile-overlay"></div>
-          <div class="trip-tile-content">
-            <span class="trip-tile-season">Summer 2026</span>
-            <h2 class="trip-tile-name">Japan</h2>
-            <p class="trip-tile-route">Tokyo · Mt. Fuji · Kyoto · Kobe · Hiroshima</p>
-            <div class="trip-tile-meta">
-              <span>Jun 9 – 23</span>
-              <span>15 days</span>
-              <span>5 cities</span>
-            </div>
-          </div>
-          <div class="trip-tile-arrow">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M17 7H7M17 7v10"/></svg>
-          </div>
-        </a>
-
-        <div class="trip-tile trip-tile-placeholder">
-          <div class="trip-tile-placeholder-inner">
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-            <span>Start a Journey</span>
-            <p>Coming soon</p>
-          </div>
-        </div>
-
-      </div>
+      <div class="trips-grid" id="trips-grid"></div>
+      <p style="text-align:center;margin-top:24px">
+        <button type="button" class="btn btn-outline btn-sm" id="unlock-btn"></button>
+      </p>
     </div>
   </main>
 
@@ -73,6 +46,48 @@
       <p>Raahi — built with care</p>
     </div>
   </footer>
+
+  <div class="bulk-modal" id="new-trip-modal">
+    <div class="bulk-content" style="max-width:420px">
+      <div class="bulk-header">
+        <h3>Start a Journey</h3>
+        <button type="button" class="bulk-close-btn" id="new-trip-close" aria-label="Close">&times;</button>
+      </div>
+      <form id="new-trip-form" class="new-trip-form">
+        <label>Trip name <input name="name" required maxlength="40" placeholder="Spain &amp; Portugal"></label>
+        <label>Leave on <input name="depart" type="date" required></label>
+        <label>Return on <input name="ret" type="date" required></label>
+        <label>Home airport <input name="home" maxlength="3" placeholder="SFO"></label>
+        <label>First city <input name="first" required placeholder="Barcelona"></label>
+        <label>Airport you fly into <input name="into" maxlength="3" placeholder="BCN"></label>
+        <label>Last city <input name="last" required placeholder="Lisbon"></label>
+        <label>Airport you fly home from <input name="outof" maxlength="3" placeholder="LIS"></label>
+        <label>Travelers <input name="travelers" type="number" min="1" max="30" value="2"></label>
+        <p id="new-trip-error" role="alert"></p>
+        <div class="bulk-actions"><button type="submit" class="btn btn-primary">Create trip</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div class="bulk-modal" id="onboard-modal">
+    <div class="bulk-content" style="max-width:420px">
+      <div class="bulk-header"><h3>Add your bookings</h3></div>
+      <div class="new-trip-form">
+        <p><strong>Forward confirmation emails</strong> for flights, hotels and activities to
+          <code>bookings@heyraahi.com</code>. They show up on your trip for you to review.</p>
+        <p><button type="button" class="btn btn-outline btn-sm" id="copy-address">Copy address</button></p>
+        <label><strong>Or paste a confirmation here</strong>
+          <textarea id="paste-text" rows="6" placeholder="Paste the text of a booking email"></textarea></label>
+        <p id="paste-status" role="status"></p>
+        <div class="bulk-actions">
+          <button type="button" class="btn btn-outline" id="paste-add">Read this booking</button>
+          <a class="btn btn-primary" id="onboard-open" href="#">Open my trip</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="trips.js?v=1"></script>
 
 </body>
 </html>

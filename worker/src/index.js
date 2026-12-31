@@ -93,6 +93,7 @@ export default {
         console.warn('Claude could not extract a booking from:', subject);
         return;
       }
+      if (!trips.some(t => t.id === booking.tripId)) booking.tripId = null;
 
       // Store as pending (with _debug info so we can diagnose without live logs)
       const id = crypto.randomUUID();
@@ -210,11 +211,18 @@ export default {
         return json(await getTrips(env), 200, cors);
       }
 
-      // POST /api/trips  (sync trip list from app)
-      if (path === '/api/trips' && request.method === 'POST') {
-        const body = await request.json();
-        await env.RAAHI_KV.put('trips', JSON.stringify(body));
-        return json({ ok: true }, 200, cors);
+      // POST /api/parse  { text, tripId } — pasted confirmation, same parser as email
+      if (path === '/api/parse' && request.method === 'POST') {
+        const { text, tripId } = await request.json();
+        if (!text?.trim()) return json({ error: 'Nothing to read' }, 400, cors);
+        const trips   = await getTrips(env);
+        const booking = await parseWithClaude(text.slice(0, 20000), '(pasted)', trips, env);
+        if (!booking) return json({ error: 'No booking found in that text' }, 422, cors);
+        const id = crypto.randomUUID();
+        const item = { id, ...booking, tripId: trips.some(t => t.id === tripId) ? tripId : null,
+          receivedAt: new Date().toISOString() };
+        await env.RAAHI_KV.put(`pending:${id}`, JSON.stringify(item), { expirationTtl: 60 * 60 * 24 * 30 });
+        return json(item, 200, cors);
       }
 
       // POST /api/push/subscribe  (register a push subscription)
@@ -258,6 +266,7 @@ export default {
         const tripId = path.split('/')[3];
         const body = await request.json();
         await env.RAAHI_KV.put(`tripdata:${tripId}`, JSON.stringify(body));
+        await indexTrip(env, tripId, body);
         return json({ ok: true }, 200, cors);
       }
 
@@ -302,9 +311,9 @@ FOR HOTELS:
   "name": "hotel name",
   "confirmationNumber": "confirmation/reservation number or null",
   "tripId": "matching trip id or null",
-  "city": "city name only (e.g. 'Hiroshima', 'Tokyo') — not the hotel name, not 'Japan'",
+  "city": "city name only (e.g. 'Lisbon', 'Kyoto') — not the hotel name, not the country",
   "neighborhood": "district/ward/area within the city (e.g. Ginza, Naka-ku, Gion, Motomachi) or null — look in the address block for ward names ending in -ku or -cho",
-  "address": "full street address — look for lines containing a building number, street/ward name, and postal code. In Japanese addresses look for patterns like '6-36 Motomachi' or 'Naka-ku'. Copy the address exactly as it appears, or null if not present",
+  "address": "full street address — look for lines containing a building number, street/ward name, and postal code. Copy the address exactly as it appears, or null if not present",
   "room": "room type or number if mentioned (e.g. Deluxe King, Room 812) or null",
   "checkIn": "YYYY-MM-DD",
   "checkOut": "YYYY-MM-DD",
@@ -643,15 +652,38 @@ function bufToBase64url(buf) {
 // ─── KV helpers ───────────────────────────────────────────────────────────────
 
 async function getTrips(env) {
-  const stored = await env.RAAHI_KV.get('trips', 'json');
-  return stored || defaultTrips();
+  const stored = await env.RAAHI_KV.get('trips', 'json') || [];
+  const known  = new Set(stored.map(t => t.id));
+  return [...stored, ...defaultTrips().filter(t => !known.has(t.id))];
+}
+
+// Keep the trip list in step with saved trip data.
+async function indexTrip(env, id, data) {
+  const meta = data?.meta;
+  if (!meta?.startDate || !meta?.endDate) return;
+  const cities = [...new Set((data.route || []).map(r => r.city))];
+  const entry = {
+    id,
+    owner:     meta.owner || 'owner',
+    name:      meta.name,
+    season:    meta.season,
+    startDate: meta.startDate,
+    endDate:   meta.endDate,
+    cities,
+    places:    cities,
+    img:       id === 'japan-2026' ? 'hero.jpg' : (Object.values(data.places || {}).find(p => p.img)?.img || ''),
+  };
+  const stored = await env.RAAHI_KV.get('trips', 'json') || [];
+  const old = stored.find(t => t.id === id);
+  if (JSON.stringify(old) === JSON.stringify(entry)) return;
+  await env.RAAHI_KV.put('trips', JSON.stringify([...stored.filter(t => t.id !== id), entry]));
 }
 
 function defaultTrips() {
   return [
     {
       id:        'japan-2026',
-      name:      'Japan 2026',
+      name:      'Japan',
       startDate: '2026-06-09',
       endDate:   '2026-06-23',
       places:    ['Tokyo', 'Mt. Fuji', 'Kyoto', 'Kobe', 'Hiroshima'],
@@ -709,7 +741,10 @@ function stripHtml(html) {
 // ─── Todo digest (cron) ───────────────────────────────────────────────────────
 
 async function sendTodoDigest(env) {
-  const TRIP_ID = 'japan-2026';
+  for (const t of await getTrips(env)) await sendTripDigest(env, t.id);
+}
+
+async function sendTripDigest(env, TRIP_ID) {
   const tripData = await env.RAAHI_KV.get(`tripdata:${TRIP_ID}`, 'json');
   if (!tripData) return;
 
@@ -724,6 +759,7 @@ async function sendTodoDigest(env) {
   today.setUTCHours(0, 0, 0, 0);
   const daysUntil  = Math.ceil((tripStart - today) / 86400000);
   if (daysUntil < 0) return; // trip already started
+  const tripName = tripData.meta?.name || TRIP_ID;
 
   // Send weekly (Monday) until 7 days out, then daily
   const isMonday = today.getUTCDay() === 1;
@@ -750,10 +786,10 @@ async function sendTodoDigest(env) {
   };
 
   const freq    = daysUntil <= 7 ? 'Daily reminder' : 'Weekly reminder';
-  const subject = `Raahi ${freq}: ${todos.length} booking${todos.length > 1 ? 's' : ''} pending — Japan in ${daysUntil} day${daysUntil !== 1 ? 's' : ''}`;
+  const subject = `Raahi ${freq}: ${todos.length} booking${todos.length > 1 ? 's' : ''} pending — ${tripName} in ${daysUntil} day${daysUntil !== 1 ? 's' : ''}`;
 
   const body = [
-    `Japan 2026 — ${todos.length} thing${todos.length > 1 ? 's' : ''} left to book (${daysUntil} days away)\n`,
+    `${tripName} — ${todos.length} thing${todos.length > 1 ? 's' : ''} left to book (${daysUntil} days away)\n`,
     renderGroup('⚠️  OVERDUE — book immediately', overdue),
     renderGroup('⏰  THIS WEEK', thisWeek),
     renderGroup('📋  UPCOMING', later),
@@ -761,7 +797,7 @@ async function sendTodoDigest(env) {
   ].filter(Boolean).join('\n');
 
   // Send push notification (brief)
-  const pushTitle = `✈️ Japan in ${daysUntil} days — ${todos.length} still to book`;
+  const pushTitle = `✈️ ${tripName} in ${daysUntil} days — ${todos.length} still to book`;
   const pushBody  = todos.slice(0, 2).map(t => t.title).join(', ') + (todos.length > 2 ? ` +${todos.length - 2} more` : '');
   await sendPushNotifications(env, pushTitle, pushBody);
 
