@@ -5506,3 +5506,5 @@ body.is-readonly .booking-panel-body { pointer-events: none; }
 #new-trip-modal .bulk-content { max-height: 90vh; overflow-y: auto; }
 #new-trip-error { color: #c53d2d; font-size: .85rem; }
 button.trip-tile-placeholder { font: inherit; width: 100%; cursor: pointer; }
+
+.booking-flight-segment { flex-basis: 100%; font-size: 0.8rem; opacity: 0.7; }

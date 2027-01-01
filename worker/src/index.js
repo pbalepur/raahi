@@ -96,7 +96,7 @@ export default {
       if (!trips.some(t => t.id === booking.tripId)) booking.tripId = null;
 
       // Store as pending (with _debug info so we can diagnose without live logs)
-      const parts = splitLegs(booking);
+      const parts = groupFlights(booking);
       for (const part of parts) {
         const id = crypto.randomUUID();
         await env.RAAHI_KV.put(
@@ -221,7 +221,7 @@ export default {
         const trips   = await getTrips(env);
         const booking = await parseWithClaude(text.slice(0, 20000), '(pasted)', trips, env);
         if (!booking) return json({ error: 'No booking found in that text' }, 422, cors);
-        const items = splitLegs(booking).map(part => ({
+        const items = groupFlights(booking).map(part => ({
           id: crypto.randomUUID(), ...part,
           tripId: trips.some(t => t.id === tripId) ? tripId : null,
           receivedAt: new Date().toISOString(),
@@ -229,7 +229,9 @@ export default {
         for (const item of items) {
           await env.RAAHI_KV.put(`pending:${item.id}`, JSON.stringify(item), { expirationTtl: 60 * 60 * 24 * 30 });
         }
-        return json({ ...items[0], count: items.length }, 200, cors);
+        const flights = items.reduce((n, i) => n + [i.outbound, i.inbound]
+          .reduce((m, j) => m + (j?.segments?.length || (j?.departAirport ? 1 : 0)), 0), 0);
+        return json({ ...items[0], count: flights }, 200, cors);
       }
 
       // POST /api/push/subscribe  (register a push subscription)
@@ -439,19 +441,46 @@ ${emailText.slice(0, 20000)}`;
   }
 }
 
-// One booking per flight segment, so each shows on its own day. Cost and notes
-// cover the whole ticket, so they stay on the first one.
-function splitLegs(booking) {
+// Connecting segments become one journey (next flight leaves from the same airport
+// within 24 hours). Journeys pair up as outbound + return, one booking per pair.
+// Cost and notes cover the whole ticket, so they stay on the first booking.
+function groupFlights(booking) {
   if (booking.type !== 'flight') return [booking];
   const { legs, outbound, inbound, ...rest } = booking;
   const all = (Array.isArray(legs) ? legs : [outbound, inbound])
     .filter(l => l?.departAirport || l?.departDate);
   if (!all.length) return [booking];
-  return all.map((leg, i) => ({
-    ...rest, outbound: leg, inbound: {},
-    cost:  i ? null : rest.cost,
-    notes: i ? null : rest.notes,
-  }));
+
+  const when = (date, time) => Date.parse(`${date}T${time || '00:00'}Z`);
+  const groups = [];
+  for (const leg of all) {
+    const group = groups[groups.length - 1];
+    const prev  = group?.[group.length - 1];
+    // Both times are local to the connecting airport, so they compare directly
+    const wait  = prev && when(leg.departDate, leg.departTime) - when(prev.arriveDate || prev.departDate, prev.arriveTime);
+    const connects = prev && leg.departAirport === prev.arriveAirport && wait >= 0 && wait <= 24 * 3600 * 1000
+      // A turn straight back to where the journey started is the return, not a connection
+      && leg.arriveAirport !== group[0].departAirport;
+    if (connects) group.push(leg); else groups.push([leg]);
+  }
+
+  const journeys = groups.map(segments => {
+    if (segments.length === 1) return segments[0];
+    const first = segments[0], last = segments[segments.length - 1];
+    return {
+      ...first,
+      flight: segments.map(l => l.flight).filter(Boolean).join(' / '),
+      arriveAirport: last.arriveAirport, arriveDate: last.arriveDate, arriveTime: last.arriveTime,
+      segments,
+    };
+  });
+
+  const parts = [];
+  for (let i = 0; i < journeys.length; i += 2) {
+    parts.push({ ...rest, outbound: journeys[i], inbound: journeys[i + 1] || {},
+      cost: i ? null : rest.cost, notes: i ? null : rest.notes });
+  }
+  return parts;
 }
 
 // ─── Day summary generation ───────────────────────────────────────────────────
@@ -508,12 +537,16 @@ async function sendReply(inbound, parts, env) {
   // Build date/route lines per type
   const lines = [];
   if (booking.type === 'flight') {
-    parts.forEach(({ outbound: leg = {} }, i) => {
-      const t = leg.departTime ? ` at ${leg.departTime}` : '';
-      const a = leg.arriveTime ? `, arrives ${leg.arriveTime}` : '';
-      lines.push(`Flight ${i + 1}:  ${leg.departAirport || '?'} -> ${leg.arriveAirport || '?'}   ${leg.departDate || ''}${t}${a}`);
-      if (leg.flight) lines.push(`           ${leg.flight}`);
-    });
+    const journeys = parts.flatMap(p => [p.outbound, p.inbound]).filter(j => j?.departAirport || j?.departDate);
+    for (const j of journeys) {
+      const stops = j.segments ? ` (via ${j.segments.slice(1).map(l => l.departAirport).join(', ')})` : '';
+      lines.push(`${j.departAirport || '?'} -> ${j.arriveAirport || '?'}${stops}   ${j.departDate || ''}`);
+      for (const l of j.segments || [j]) {
+        const t = l.departTime ? ` at ${l.departTime}` : '';
+        const a = l.arriveTime ? `, arrives ${l.arriveTime}` : '';
+        lines.push(`    ${l.flight || 'Flight'}  ${l.departAirport || '?'} -> ${l.arriveAirport || '?'}  ${l.departDate || ''}${t}${a}`);
+      }
+    }
   } else if (booking.type === 'train') {
     if (booking.transitDate) {
       const t = booking.transitTime ? ` at ${booking.transitTime}` : '';

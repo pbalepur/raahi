@@ -1514,6 +1514,14 @@ function travelForDay(day) {
     .map(e => ({ ...bookingToTravelShape(e), fromBooking: true }));
 }
 
+const viaText = j => j?.segments?.length > 1
+  ? `via ${j.segments.slice(1).map(l => l.departAirport).join(', ')}` : '';
+
+const segmentText = l => [
+  l.flight, `${l.departAirport} → ${l.arriveAirport}`,
+  [fmtTime12(l.departTime), fmtTime12(l.arriveTime)].filter(Boolean).join(' – '),
+].filter(Boolean).join(' · ');
+
 // Convert a travel entry { booking, leg, event } into the shape the panel expects
 function bookingToTravelShape(entry) {
   if (!entry) return null;
@@ -1535,8 +1543,9 @@ function bookingToTravelShape(entry) {
     const dep = l.departTime ? ` · ${fmtTime12(l.departTime)}` : '';
     return {
       mode:         'flight',
-      summary:      `${l.departAirport || '?'} → ${l.arriveAirport || '?'}${dep}`,
-      details:      `${b.title}${l.flight ? ' · ' + l.flight : ''}`,
+      summary:      `${l.departAirport || '?'} → ${l.arriveAirport || '?'}${dep}${viaText(l) ? ' · ' + viaText(l) : ''}`,
+      details:      `${b.title}${l.flight && !l.segments ? ' · ' + l.flight : ''}`,
+      segments:     (l.segments || []).map(segmentText),
       confirmation: b.confirmation || '',
       url:          b.url || '',
     };
@@ -1668,6 +1677,7 @@ function openDayPanel(dayIdx) {
         <div class="travel-info">
           <strong>${escHtml(t.summary)}</strong>
           <span>${escHtml(t.details)}</span>
+          ${(t.segments || []).map(x => `<span>${escHtml(x)}</span>`).join('')}
           ${t.confirmation ? `<span class="travel-conf">Conf: ${escHtml(t.confirmation)}</span>` : ''}
         </div>
         ${t.url ? `<a href="${escHtml(t.url)}" target="_blank" rel="noreferrer" class="travel-link">${ICONS.arrow}</a>` : ''}
@@ -2683,10 +2693,12 @@ function renderBookingBody(b) {
           <span class="booking-flight-label">${label}</span>
           <span class="booking-flight-route">${leg.departAirport} → ${leg.arriveAirport}</span>
           <span class="booking-flight-detail">${[
-            leg.flight,
+            viaText(leg),
+            leg.segments ? '' : leg.flight,
             fmtBookingDate(leg.departDate),
             [fmtTime12(leg.departTime), fmtTime12(leg.arriveTime)].filter(Boolean).join(' – '),
           ].filter(Boolean).join(' · ')}${leg.arriveDate && leg.arriveDate !== leg.departDate ? ' (+1)' : ''}</span>
+          ${(leg.segments || []).map(x => `<span class="booking-flight-segment">${escHtml(segmentText(x))}</span>`).join('')}
         </div>`;
     };
     return `
@@ -2697,7 +2709,7 @@ function renderBookingBody(b) {
       <dl class="booking-dl">
         ${b.confirmation ? `<dt>Confirmation</dt><dd class="booking-mono">${escHtml(b.confirmation)}</dd>` : ''}
         ${b.cost ? `<dt>Cost</dt><dd>${escHtml(b.cost)}</dd>` : ''}
-        ${b.notes ? `<dt>Aircraft</dt><dd>${escHtml(b.notes)}</dd>` : ''}
+        ${b.notes ? `<dt>Notes</dt><dd>${escHtml(b.notes)}</dd>` : ''}
       </dl>`;
   }
 
@@ -3351,9 +3363,9 @@ function renderInbox(items) {
             const ob = wb.outbound || {};
             const ib = wb.inbound  || {};
             const hasReturn = !!(ib.departDate);
-            const arrow = hasReturn ? '↔' : '→';
+            const route = j => `${j.departAirport || '?'} → ${j.arriveAirport || '?'}`;
             routeStr = (ob.departAirport || ob.arriveAirport)
-              ? `${ob.departAirport || '?'} ${arrow} ${ob.arriveAirport || '?'}`
+              ? route(ob) + (hasReturn ? ` · ${route(ib)}` : '')
               : '';
             const dep = ob.departDate ? fmtBookingDate(ob.departDate) : '';
             const ret = hasReturn     ? fmtBookingDate(ib.departDate) : '';
@@ -3381,6 +3393,8 @@ function renderInbox(items) {
                 <div class="inbox-card-name">${escHtml(wb.name || 'Booking')} ${confBadge}</div>
                 ${routeStr ? `<div class="inbox-card-date">${escHtml(routeStr)}</div>` : ''}
                 ${dateStr  ? `<div class="inbox-card-meta">${dateStr}</div>`            : ''}
+                ${[wb.outbound, wb.inbound].flatMap(j => j?.segments || (j?.departAirport ? [j] : []))
+                  .map(l => `<div class="inbox-card-meta">${escHtml(segmentText(l))}</div>`).join('')}
                 ${!routeStr && wb.city ? `<div class="inbox-card-meta">${escHtml(wb.city)}</div>` : ''}
                 ${wb.confirmationNumber ? `<div class="inbox-card-meta">Ref: ${escHtml(wb.confirmationNumber)}</div>` : ''}
               </div>
@@ -3937,8 +3951,11 @@ function readFormIntoBooking(fd, booking) {
       arriveDate: fd.get(`${prefix}_arriveDate`) || '',
       arriveTime: fd.get(`${prefix}_arriveTime`) || '',
     });
-    booking.outbound = readLeg('out');
-    booking.inbound = readLeg('in');
+    const keep = (before, after) => before?.segments
+      && ['departAirport', 'arriveAirport', 'departDate', 'departTime'].every(k => (before[k] || '') === after[k])
+      ? { ...after, segments: before.segments } : after;
+    booking.outbound = keep(booking.outbound, readLeg('out'));
+    booking.inbound = keep(booking.inbound, readLeg('in'));
   } else if (booking.category === 'rail') {
     booking.transitDate = fd.get('transitDate') || '';
     booking.transitTime = fd.get('transitTime') || '';
