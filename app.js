@@ -4780,7 +4780,10 @@ function renderHero() {
   set('.ask-panel-hint', `Try: "How many days in ${cities[0] || 'town'}?", "What hotel?", "Day 5", or "costs"`);
   const bg = $('.trip-hero-bg');
   if (bg && TRIP_ID !== 'japan-2026') {
-    const img = Object.values(trip.places).find(p => p.img)?.img;
+    const img = Object.entries(trip.places)
+      .find(([key, p]) => p.img && key !== 'home' && key !== 'transit')?.[1].img
+      // The stored picture is a small thumbnail, too blurry for a full-width header
+      ?.replace('/330px-', '/1280px-');
     bg.style.backgroundImage = img ? `url("${img.replace(/"/g, '%22')}")` : 'linear-gradient(135deg, #1a1a2e, #44406b)';
     bg.setAttribute('aria-label', m.name);
   }
@@ -5291,7 +5294,8 @@ async function geocodeBestResult(name, region) {
 }
 
 async function backfillPlaceImages() {
-  const missing = Object.entries(trip.places).filter(([, p]) => !p.img && p.name);
+  const missing = Object.entries(trip.places)
+    .filter(([key, p]) => key !== 'home' && key !== 'transit' && !p.img && p.name);
   if (!missing.length) return;
   let changed = false;
   for (const [key, place] of missing) {

@@ -710,7 +710,8 @@ async function indexTrip(env, id, data) {
     endDate:   meta.endDate,
     cities,
     places:    cities,
-    img:       id === 'japan-2026' ? 'hero.jpg' : (Object.values(data.places || {}).find(p => p.img)?.img || ''),
+    img:       id === 'japan-2026' ? 'hero.jpg' : (Object.entries(data.places || {})
+      .find(([key, p]) => p.img && key !== 'home' && key !== 'transit')?.[1].img || ''),
   };
   const stored = await env.RAAHI_KV.get('trips', 'json') || [];
   const old = stored.find(t => t.id === id);
