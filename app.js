@@ -778,7 +778,7 @@ function renderPlacesNormal(cityNav) {
           <div class="city-card-info">
             <h3>${place.emoji} ${stop.city}</h3>
             <span class="city-dates">${stop.dates}</span>
-            <span class="city-meta">${stop.nights}n · ${dayCount} day${dayCount > 1 ? 's' : ''}</span>
+            ${dayCount ? `<span class="city-meta">${stop.nights}n · ${dayCount} day${dayCount > 1 ? 's' : ''}</span>` : ''}
             ${hotelLine ? `<span class="city-hotel">${escHtml(hotelLine)}</span>` : ''}
           </div>
           <a class="city-map-link" href="${mapsUrl(stop.city, stop.key)}" target="_blank" rel="noreferrer" title="Open in Google Maps" onclick="event.stopPropagation()">
@@ -823,6 +823,20 @@ function deriveSegmentsFromDays() {
       cur.nights++;
     }
   });
+  return segs;
+}
+
+// Places added without dates have no days yet. List them with 0 nights, in route
+// order, so they can be given some.
+function withUndated(segs) {
+  let at = 0;
+  for (const r of trip.route) {
+    const found = segs.findIndex((s, i) => i >= at && s.key === r.key);
+    if (found >= 0) at = found + 1;
+    else if (trip.places[r.key] && !segs.some(s => s.key === r.key)) {
+      segs.splice(at++, 0, { segId: generateId(), key: r.key, nights: 0, undated: true });
+    }
+  }
   return segs;
 }
 
@@ -909,6 +923,13 @@ function applyIEPChanges() {
   // 3. Rebuild route + update trip
   trip.days             = newDays;
   trip.route            = buildRouteFromDays(newDays);
+  // Keep places that still have no nights, where they sit in the order
+  iepSegments.forEach((seg, i) => {
+    if (seg.nights) return;
+    const before = iepSegments[i - 1];
+    const at = before ? trip.route.map(r => r.key).lastIndexOf(before.key) + 1 : 0;
+    trip.route.splice(at, 0, { key: seg.key, city: trip.places[seg.key].name, nights: 0, dates: 'No dates yet' });
+  });
   trip.meta.startDate   = iepDepartDate;
   trip.meta.endDate     = iepReturnDate;
   trip.meta.duration    = newDays.length;
@@ -989,7 +1010,8 @@ function iepRebalance() {
   if (!iepSegments.length) return;
   const gap = iepGapNights();
   if (gap === 0) return;
-  const last   = iepSegments[iepSegments.length - 1];
+  const last   = [...iepSegments].reverse().find(s => s.nights > 0);
+  if (!last) return;
   last.nights  = Math.max(1, last.nights + gap);
 }
 
@@ -1008,7 +1030,7 @@ function iepComputeSegmentDates() {
 
 function openIEP() {
   if (!isEditMode()) return;
-  iepSegments    = deriveSegmentsFromDays();
+  iepSegments    = withUndated(deriveSegmentsFromDays());
   iepDepartDate  = trip.meta.startDate;
   iepReturnDate  = trip.meta.endDate;
   iepPendingDel  = null;
@@ -1150,10 +1172,10 @@ function renderIEPBody() {
           <span class="iep-row-icon">${place.emoji}</span>
           <div class="iep-row-info">
             <span class="iep-row-name">${escHtml(place.name)}</span>
-            <span class="iep-row-date">${fmtRange(segDates[i].start, segDates[i].end)}</span>
+            <span class="iep-row-date">${seg.nights ? fmtRange(segDates[i].start, segDates[i].end) : 'No dates yet · tap +'}</span>
           </div>
           <div class="iep-row-stepper">
-            <button class="iep-btn iep-minus" data-seg-id="${seg.segId}" ${seg.nights <= 1 ? 'disabled' : ''}>−</button>
+            <button class="iep-btn iep-minus" data-seg-id="${seg.segId}" ${seg.nights <= (seg.undated ? 0 : 1) ? 'disabled' : ''}>−</button>
             <span class="iep-nights">${seg.nights}<span class="iep-nights-label">n</span></span>
             <button class="iep-btn iep-plus" data-seg-id="${seg.segId}">+</button>
           </div>
@@ -1197,7 +1219,7 @@ function renderIEPBody() {
   // ── Event listeners ───────────────────────────────────
   el.querySelectorAll('.iep-minus').forEach(btn => btn.addEventListener('click', () => {
     const seg = iepSegments.find(s => s.segId === btn.dataset.segId);
-    if (seg && seg.nights > 1) { seg.nights--; if (iepAutoBalance) iepRebalance(); renderIEP(); }
+    if (seg && seg.nights > (seg.undated ? 0 : 1)) { seg.nights--; if (iepAutoBalance) iepRebalance(); renderIEP(); }
   }));
 
   el.querySelectorAll('.iep-plus').forEach(btn => btn.addEventListener('click', () => {
@@ -2511,9 +2533,9 @@ function _apmConfirm() {
       if (iepAutoBalance) iepRebalance();
       renderIEP();
     } else {
-      trip.route.push({ city: p.name, dates: 'TBD', nights: _apmNights, key: existingKey });
+      if (!trip.route.some(r => r.key === existingKey)) trip.route.push({ city: p.name, dates: 'No dates yet', nights: 0, key: existingKey });
       saveTrip();
-      renderPlaces(); renderRouteMap(); renderFilterBar();
+      renderPlaces(); renderRouteMap(); renderFilterBar(); openIEP();
     }
     showToast(`${p.name} added`);
     return;
@@ -2546,10 +2568,10 @@ function _apmConfirm() {
     renderIEP();
     showToast(`${p.name} added`);
   } else {
-    trip.route.push({ city: p.name, dates: 'TBD', nights: _apmNights, key });
+    trip.route.push({ city: p.name, dates: 'No dates yet', nights: 0, key });
     saveTrip();
-    renderPlaces(); renderRouteMap(); renderFilterBar();
-    showToast(`${p.name} added to your trip`);
+    renderPlaces(); renderRouteMap(); renderFilterBar(); openIEP();
+    showToast(`${p.name} added. Set its nights here.`);
   }
 }
 
