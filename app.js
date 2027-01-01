@@ -3322,6 +3322,12 @@ function workerBookingToLocal(wb) {
 let pendingBookings = [];
 
 function updateInboxBadge(count) {
+  // Alert in the trip header
+  const alert = $('#inbox-alert');
+  if (alert) {
+    alert.hidden = !count;
+    alert.textContent = `📬 ${count} booking${count > 1 ? 's' : ''} waiting for your review →`;
+  }
   // Bookings-section toolbar badge (desktop, inside section)
   const badge = $('#inbox-badge');
   if (badge) { badge.textContent = count; badge.style.display = count > 0 ? 'inline-flex' : 'none'; }
@@ -4511,6 +4517,20 @@ function findPlace(q) {
 // ===================================================================
 
 function initStickyNav() {
+  // Jump straight to the inbox: a slow scroll lands short if the page grows on the way
+  $('#inbox-alert')?.addEventListener('click', e => {
+    e.preventDefault();
+    $('#inbox-section').scrollIntoView({ behavior: 'instant', block: 'start' });
+  });
+
+  const toTop = $('#to-top');
+  if (toTop) {
+    const toggle = () => { toTop.hidden = window.scrollY < 500; };
+    window.addEventListener('scroll', toggle, { passive: true });
+    toTop.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+    toggle();
+  }
+
   const hero = $('#top');
   const stickyNav = $('#sticky-nav');
   if (!hero || !stickyNav) return;

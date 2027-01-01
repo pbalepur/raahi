@@ -14,7 +14,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
-  <link rel="stylesheet" href="styles.css?v=39">
+  <link rel="stylesheet" href="styles.css?v=40">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
 </head>
 <body class="is-trip">
@@ -57,6 +57,7 @@
         <p class="hero-route">Tokyo · Mt. Fuji · Kyoto · Kobe · Hiroshima</p>
         <p class="hero-dates">June 9 – 23 · 15 days · 2 travelers</p>
         <div class="hero-countdown" id="countdown"></div>
+        <a href="#inbox-section" class="inbox-alert" id="inbox-alert" role="status" hidden></a>
         <nav class="hero-nav" aria-label="Jump to section">
           <a href="#route" class="hero-pill">Places</a>
           <a href="#itinerary" class="hero-pill">Itinerary</a>
@@ -144,7 +145,8 @@
     </div>
 
     <!-- Ask (floating chat bubble) -->
-    <div class="ask-fab" id="ask-fab" aria-label="Ask about this trip">
+    <button type="button" class="to-top" id="to-top" aria-label="Back to top" hidden>↑ Top</button>
+  <div class="ask-fab" id="ask-fab" aria-label="Ask about this trip">
       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>
     </div>
     <aside class="ask-panel" id="ask-panel" role="dialog" aria-label="Trip assistant">
@@ -323,6 +325,6 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-  <script src="app.js?v=83"></script>
+  <script src="app.js?v=84"></script>
 </body>
 </html>
