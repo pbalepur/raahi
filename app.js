@@ -738,6 +738,7 @@ function defaultDayTitle(placeKey, localN) {
 // ── Places section render ─────────────────────────────────────────────────────
 
 function renderPlaces() {
+  renderHero();
   const cityNav = $('#city-nav');
   if (!cityNav) return;
   renderPlacesNormal(cityNav);
@@ -773,7 +774,7 @@ function renderPlacesNormal(cityNav) {
 
     return `
       <button class="city-card" data-place="${stop.key}" data-idx="${i}" style="--city-color:${place.color}; --city-bg:${place.bg}">
-        ${place.img ? `<div class="city-card-img"><img src="${place.img}" alt="${stop.city}" loading="lazy"></div>` : ''}
+        <div class="city-card-img">${place.img ? `<img src="${place.img}" alt="${stop.city}" loading="lazy">` : ''}</div>
         <div class="city-card-body">
           <div class="city-card-info">
             <h3>${place.emoji} ${stop.city}</h3>
@@ -825,6 +826,15 @@ function deriveSegmentsFromDays() {
   });
   return segs;
 }
+
+// The date you'd pass through a 0-night place: the day the next stay starts
+function stopoverDate(i) {
+  const stays = s => s.nights > 0;
+  if (!iepSegments.slice(0, i).some(stays) || !iepSegments.slice(i + 1).some(stays)) return '';
+  return iepComputeSegmentDates()[i].start;
+}
+const stopoverLabel = date =>
+  `Stopover · ${parseDate(date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
 
 // Places added without dates have no days yet. List them with 0 nights, in route
 // order, so they can be given some.
@@ -923,12 +933,22 @@ function applyIEPChanges() {
   // 3. Rebuild route + update trip
   trip.days             = newDays;
   trip.route            = buildRouteFromDays(newDays);
-  // Keep places that still have no nights, where they sit in the order
+  // Places with no nights stay where they sit in the order. Between two stays
+  // they are stopovers on the travel day; anywhere else they have no date yet.
   iepSegments.forEach((seg, i) => {
     if (seg.nights) return;
     const before = iepSegments[i - 1];
     const at = before ? trip.route.map(r => r.key).lastIndexOf(before.key) + 1 : 0;
-    trip.route.splice(at, 0, { key: seg.key, city: trip.places[seg.key].name, nights: 0, dates: 'No dates yet' });
+    const stopover = stopoverDate(i);
+    trip.route.splice(at, 0, { key: seg.key, city: trip.places[seg.key].name, nights: 0,
+      dates: stopover ? stopoverLabel(stopover) : 'No dates yet', ...(stopover && { stopover }) });
+    // Plans made for that place move to its stopover day
+    const day = stopover && newDays.find(d => d.date === stopover);
+    if (!day) return;
+    Object.entries(contentMap).filter(([k]) => k.startsWith(`${seg.key}:`)).forEach(([, old]) => {
+      day.schedule = [...day.schedule, ...old.schedule.filter(x => !x.fromBookingId)];
+      day.wishlist = [...day.wishlist, ...old.wishlist];
+    });
   });
   trip.meta.startDate   = iepDepartDate;
   trip.meta.endDate     = iepReturnDate;
@@ -1172,10 +1192,11 @@ function renderIEPBody() {
           <span class="iep-row-icon">${place.emoji}</span>
           <div class="iep-row-info">
             <span class="iep-row-name">${escHtml(place.name)}</span>
-            <span class="iep-row-date">${seg.nights ? fmtRange(segDates[i].start, segDates[i].end) : 'No dates yet · tap +'}</span>
+            <span class="iep-row-date">${seg.nights ? fmtRange(segDates[i].start, segDates[i].end)
+              : stopoverDate(i) ? stopoverLabel(stopoverDate(i)) : 'No dates yet · tap +'}</span>
           </div>
           <div class="iep-row-stepper">
-            <button class="iep-btn iep-minus" data-seg-id="${seg.segId}" ${seg.nights <= (seg.undated ? 0 : 1) ? 'disabled' : ''}>−</button>
+            <button class="iep-btn iep-minus" data-seg-id="${seg.segId}" ${seg.nights <= (seg.undated || (!isFirst && !isLast) ? 0 : 1) ? 'disabled' : ''}>−</button>
             <span class="iep-nights">${seg.nights}<span class="iep-nights-label">n</span></span>
             <button class="iep-btn iep-plus" data-seg-id="${seg.segId}">+</button>
           </div>
@@ -1219,7 +1240,7 @@ function renderIEPBody() {
   // ── Event listeners ───────────────────────────────────
   el.querySelectorAll('.iep-minus').forEach(btn => btn.addEventListener('click', () => {
     const seg = iepSegments.find(s => s.segId === btn.dataset.segId);
-    if (seg && seg.nights > (seg.undated ? 0 : 1)) { seg.nights--; if (iepAutoBalance) iepRebalance(); renderIEP(); }
+    if (seg && seg.nights > 0) { seg.nights--; if (iepAutoBalance) iepRebalance(); renderIEP(); }
   }));
 
   el.querySelectorAll('.iep-plus').forEach(btn => btn.addEventListener('click', () => {
@@ -1450,6 +1471,8 @@ function renderDayList(filter = 'all') {
 
     const hotelTag = (hotelName && hotelName !== 'In transit')
       ? `<span class="day-hotel-tag">🏨 ${hotelName}</span>` : '';
+    const stopTag = trip.route.filter(r => r.stopover === day.date).map(r =>
+      `<span class="day-travel-badge">📍 Stopover: ${escHtml(r.city)}</span>`).join('');
     const travelTag = travelForDay(day).map(t =>
       `<span class="day-travel-badge">${ITEM_TYPES[t.mode]?.icon || '🚀'} ${t.summary}</span>`).join('');
 
@@ -1466,7 +1489,7 @@ function renderDayList(filter = 'all') {
             <span class="place-pill" style="background:${place.bg}; color:${place.color}">${place.emoji ? place.emoji + ' ' : ''}${place.name}</span>
           </div>
           <div class="day-row2">
-            ${travelTag}${hotelTag}
+            ${travelTag}${stopTag}${hotelTag}
           </div>
           ${day.aiSummary
             ? `<p class="day-ai-summary">${day.aiSummary}</p>`
@@ -2328,16 +2351,20 @@ async function searchNominatim(q) {
   } catch { return []; }
 }
 
-async function fetchWikiThumbnail(name) {
-  try {
-    const res = await fetch(
-      `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(name)}`,
-      { signal: AbortSignal.timeout(3000) }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data.thumbnail?.source || null;
-  } catch { return null; }
+async function fetchWikiThumbnail(name, country) {
+  // A shared name (Córdoba) gives a list page with no picture, so retry with the country
+  for (const title of [name, country && `${name}, ${country}`].filter(Boolean)) {
+    try {
+      const res = await fetch(
+        `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`,
+        { signal: AbortSignal.timeout(3000) }
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data.thumbnail?.source) return data.thumbnail.source;
+    } catch { /* picture is optional */ }
+  }
+  return null;
 }
 
 function parseNominatimResult(r) {
@@ -2498,7 +2525,7 @@ async function _apmSelectResult(p) {
   _showApmStep('confirm');
 
   // Async: try Wikipedia thumbnail
-  const thumb = await fetchWikiThumbnail(p.name);
+  const thumb = await fetchWikiThumbnail(p.name, p.country);
   if (thumb && imgEl) {
     _apmImgUrl = thumb;
     imgEl.src = thumb;
@@ -5321,7 +5348,7 @@ async function backfillPlaceImages() {
   if (!missing.length) return;
   let changed = false;
   for (const [key, place] of missing) {
-    const thumb = await fetchWikiThumbnail(place.name);
+    const thumb = await fetchWikiThumbnail(place.name, place.country);
     if (thumb) { place.img = thumb; changed = true; }
   }
   if (changed) {

@@ -5523,3 +5523,5 @@ button.trip-tile-placeholder { font: inherit; width: 100%; cursor: pointer; }
 }
 @media (max-width: 768px) { .to-top { bottom: calc(76px + env(safe-area-inset-bottom)); } }
 @media print { .to-top, .inbox-alert { display: none; } }
+
+.city-card-img:empty { background: linear-gradient(135deg, var(--city-bg), var(--city-color)); opacity: 0.5; }

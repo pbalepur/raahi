@@ -81,10 +81,15 @@ async function findCity(name) {
   if (!hit) throw new Error(`Couldn't find "${name}" on the map`);
   const [lng, lat] = hit.geometry.coordinates;
   let img = '';
-  try {
-    const wiki = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hit.properties.name || name)}`);
-    if (wiki.ok) img = (await wiki.json()).thumbnail?.source || '';
-  } catch { /* picture is optional */ }
+  const title = hit.properties.name || name;
+  // A shared name (Córdoba) gives a list page with no picture, so retry with the country
+  for (const page of [title, `${title}, ${hit.properties.country}`]) {
+    try {
+      const wiki = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(page)}`);
+      if (wiki.ok) img = (await wiki.json()).thumbnail?.source || '';
+    } catch { /* picture is optional */ }
+    if (img) break;
+  }
   return { name: hit.properties.name || name, country: hit.properties.country || '', code: hit.properties.countrycode || '', lat, lng, img };
 }
 
